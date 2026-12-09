@@ -94,6 +94,11 @@ class SubagentSeal:
         `whole` also bundles the manifest, so `.seal-record/` is a record root the audit reads as it is: for a
         call nobody merges into a project's record (the plain arm). A sub-agent's caller merges the roles into
         its own manifest instead.
+
+        `whole` also keeps the file-by-file upload: the plain arm's `Dir` is a documented output that its
+        caller downloads and reads as a work dir (docs/sealed-runs.md, "A plain (baseline) arm, sealed"), so
+        it is not ours to repack. It is a baseline arm run occasionally, not the per-result path whose write
+        operations this archive is here to cut.
         """
         self.close()
         for role_id in self._ids:
@@ -101,6 +106,7 @@ class SubagentSeal:
         if whole:
             bundled = self._work / _seal_record.BUNDLE_DIR
             shutil.copy2(self._record / "manifest.json", bundled / "manifest.json")
+            return await Dir.from_local(str(self._work))
         return await _workspace_archive.upload(
             self._work, _RESULT_SKIP, alongside=self._work / _seal_record.BUNDLE_DIR
         )

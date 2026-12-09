@@ -133,6 +133,32 @@ async def test_regenerable_trees_are_left_out_of_a_subagent_result(uploads, tmp_
 
 
 @pytest.mark.asyncio
+async def test_the_plain_arms_whole_result_stays_a_plain_work_dir(uploads, tmp_path):
+    """`whole=True` is a documented output: its caller downloads the `Dir` and reads a work dir.
+
+    docs/sealed-runs.md, "A plain (baseline) arm, sealed": the `Dir` holds the task repo, `model.patch`
+    and `.seal-record/`, and the caller passes `<dir>/.seal-record` to the audit. Repacking it as a tar
+    would break every caller of the deployed `sealed_plain` task. The plain arm also runs occasionally,
+    so it is not where the write operations pile up.
+    """
+    from tests._seal_fakes import SPEC
+
+    work = _work_tree(tmp_path)
+    base = work.parent
+    (base / "seal-record").mkdir()
+    (base / "seal-record" / "manifest.json").write_text("{}\n")
+    (work / _seal_record.BUNDLE_DIR).mkdir()
+
+    seal = _seal_subagent.SubagentSeal(SPEC, "plain-1", base, work)
+    await seal.result_dir(whole=True)
+
+    root = uploads[0]._root
+    assert not (root / _workspace_archive.WORKSPACE_ARCHIVE).exists(), "the plain arm was repacked"
+    assert (root / "repo" / "src" / "main.py").is_file()
+    assert (root / _seal_record.BUNDLE_DIR / "manifest.json").is_file()
+
+
+@pytest.mark.asyncio
 async def test_a_sealed_result_keeps_the_seal_record_fetchable(uploads, tmp_path, monkeypatch):
     """`fetch_bundle` reads only `.seal-record/`, so it stays plain files beside the tar."""
     from flyte_agent_factory import _seal_role
