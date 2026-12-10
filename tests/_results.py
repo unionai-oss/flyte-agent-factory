@@ -26,7 +26,8 @@ def pin_slot(monkeypatch: Any, slot: Path) -> None:
         if prefix == "subagent-":
             slot.mkdir(parents=True, exist_ok=True)  # as `mkdtemp` leaves it
             return str(slot)
-        return real_mkdtemp(suffix, prefix, dir)
+        # str(): `mkdtemp` is overloaded on its argument types, so with `Any` ones it returns `Any`.
+        return str(real_mkdtemp(suffix, prefix, dir))
 
     monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
 
