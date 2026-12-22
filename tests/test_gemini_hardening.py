@@ -20,6 +20,10 @@ def isolated_state(tmp_path, monkeypatch):
     from flyte_agent_factory import _session_config
 
     monkeypatch.setattr(_session_config, "STATE_ROOT", tmp_path / "state")
+    # The coordinator starts in the workspace, as in a pod, where it always exists.
+    workspace = tmp_path / "coordinator-workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(_session_config, "WORKSPACE", workspace)
 
 
 def memory_store():

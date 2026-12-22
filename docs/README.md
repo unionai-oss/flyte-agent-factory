@@ -9,6 +9,7 @@ Every page, grouped by the reader it is written for. The project overview is the
 | [architecture.md](architecture.md) | What it does end to end, how a person interacts with it, how work moves through git, the MCP controls, the agent roles and when each runs, what is pluggable, and why it works this way |
 | [architecture-repos.md](architecture-repos.md) | The engine, the workspace template and your workspace; what each holds and who writes it; promotion |
 | [engines.md](engines.md) | Claude Code, Codex or Gemini as an engine, and what each supports |
+| [gemini-env-parity.md](gemini-env-parity.md) | Gemini sessions and delegates get the git/SSH environment Claude does (#203), fail-to-pass gate pytest discovery (#202), and how to verify both live |
 | [gemini-live-evidence.md](gemini-live-evidence.md) | The 2026-12-07 live `agy -p` smoke test of the Gemini engine, and what it did not cover |
 | [security.md](security.md) | How to report a vulnerability |
 

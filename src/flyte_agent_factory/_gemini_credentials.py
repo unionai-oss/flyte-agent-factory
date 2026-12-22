@@ -61,6 +61,11 @@ def process_env(env: dict[str, str], home: Path, *, grants: dict[str, str] | Non
         "GIT_COMMITTER_NAME",
         "GIT_COMMITTER_EMAIL",
         "GIT_TERMINAL_PROMPT",
+        # The deploy key `_git.install_deploy_key` wrote, named by path with `accept-new` host checking: what
+        # a Claude session reaches the workspace and state branches with. Without it git falls back to plain
+        # ssh, which has no identity and no known_hosts entry under the temporary HOME (#203).
+        "GIT_SSH_COMMAND",
+        "AGENT_FACTORY_BASE",
         "LANG",
         "LC_ALL",
         "TERM",
@@ -103,6 +108,9 @@ def process_env(env: dict[str, str], home: Path, *, grants: dict[str, str] | Non
     # user-writable and must never shadow a system binary.
     result["PATH"] = f"/usr/local/bin:/usr/bin:/bin:{_session_config.BIN_DIR}"
     result["HOME"] = str(home)
+    # The factory's own commands the CLI runs (`delegate`, `ask-human`, `flyte-note`) find the workspace, the
+    # state cache and the deploy key under the base, which otherwise follows HOME into the temporary one.
+    result.setdefault("AGENT_FACTORY_BASE", str(_session_config.BASE_DIR))
     # The pinned CLI otherwise prefers a system keyring over the staged token file.
     result["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
     # Only the explicitly deployed route is armed; every other ambient route (any GOOGLE_*, GEMINI_*, AGY_*

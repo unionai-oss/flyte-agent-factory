@@ -5,12 +5,14 @@ from __future__ import annotations
 import ast
 import concurrent.futures
 import dataclasses
+import functools
 import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -235,6 +237,64 @@ def _changed_tests_pass(cases: list[JunitCase], relative: list[str]) -> bool:
         if not mine or not all(c.passed for c in mine):
             return False
     return True
+
+
+#: What the fail-to-pass gate reports when no interpreter here can run pytest: the factory's image, not
+#: the project, is at fault, so it is a harness fault (it holds the work back) rather than a failure the
+#: project cannot fix.
+NO_PYTEST = (
+    "gate tooling error: no pytest found for the project's tests (no project .venv, the gate's interpreter "
+    "has no pytest and none is on PATH); this is an image defect, not the project's failure"
+)
+#: What it reports when the project's own `.venv` is the interpreter and lacks pytest: still a harness
+#: fault, since the gate cannot judge the tests, but the environment to fix is the project's.
+NO_PYTEST_IN_VENV = (
+    "gate tooling error: the project's .venv has no pytest, so the gate cannot run its tests; "
+    "this is not a failure of the project's tests"
+)
+
+
+def _describe_missing_pytest(project: Path) -> str:
+    """Name where pytest is missing: the project's own `.venv` when it has one, else every place looked."""
+    return NO_PYTEST_IN_VENV if (project / ".venv/bin/python").is_file() else NO_PYTEST
+
+
+@functools.lru_cache(maxsize=8)
+def _has_pytest(interpreter: str) -> bool:
+    """Whether `interpreter` can import pytest (asked of it, not of this process)."""
+    try:
+        done = subprocess.run(
+            [
+                interpreter,
+                "-I",
+                "-c",
+                "import importlib.util, sys; sys.exit(not importlib.util.find_spec('pytest'))",
+            ],
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def resolve_pytest_command(project: Path) -> list[str] | None:
+    """Return the command that runs the project's tests with a pytest that exists, or None for none.
+
+    The project's own `.venv` first, then the gate's interpreter when it has pytest (it has the image's
+    packages), then the pytest on PATH, which is how the Python test rule finds it (the isolated
+    `/opt/gate-tools` one in the image). A stdlib-only project has no `.venv`, and the image's interpreter
+    has no pytest (#202). The Python test rule's own resolver is `_gate_rules.resolve_command`, which
+    does not probe the gate's interpreter; a project with a `.venv` keeps its command under both.
+    """
+    python = project / ".venv/bin/python"
+    if python.is_file():
+        return [str(python), "-m", "pytest"]
+    if _has_pytest(sys.executable):
+        return [sys.executable, "-m", "pytest"]
+    installed = shutil.which("pytest")
+    return [installed] if installed else None
 
 
 class LaneRun(NamedTuple):
@@ -470,8 +530,9 @@ def _run_head_pytest(
     env = _gate_base.set_xdist_env(
         _secret_env.child_env(PYTHONPATH=str(project / "src") + os.pathsep + str(project))
     )
-    python = project / ".venv/bin/python"
-    interpreter = str(python) if python.is_file() else sys.executable
+    # Child lanes build their own command; only a lane run on this pod uses this list, and with no pytest
+    # found here its `no_pytest` makes this function return None.
+    pytest = resolve_pytest_command(project) or [sys.executable, "-m", "pytest"]
     slow_lane = _has_slow_lane(project)
     lanes = [["-m", "not slow"], ["-m", "slow"]] if slow_lane else [[]]
     in_children = child_lanes and slow_lane and can_use_child_lanes(project)
@@ -707,7 +768,7 @@ def _run_head_pytest(
                     return LaneRun(code, note + output, time.monotonic() - started, False, "")
                 # Opted in (`RUN_HERE_ENV`): the lane runs below, on this pod, and says so.
                 note = f"child lane not run ({reason}): ran here\n"
-            command = [interpreter, "-m", "pytest", "-q", f"--junitxml={junit}", *lanes[number]]
+            command = [*pytest, "-q", f"--junitxml={junit}", *lanes[number]]
             code, output = _gate_base._run(
                 command, project, env=env, timeout=_gate_base.TEST_TIMEOUT, tail=None
             )
@@ -968,11 +1029,13 @@ def _judge_tests(
     env = _gate_base.set_xdist_env(
         _secret_env.child_env(PYTHONPATH=str(project / "src") + os.pathsep + str(project))
     )
-    python = project / ".venv/bin/python"
-    interpreter = str(python) if python.is_file() else sys.executable
-    command = [interpreter, "-m", "pytest", "-q", *relative]
     python_tests = all(Path(p).suffix == ".py" for p in tests)
-    if not python_tests:
+    if python_tests:
+        pytest = resolve_pytest_command(project)
+        if pytest is None:
+            return _gate_base.Status.HARNESS_FAULT, NO_PYTEST
+        command = [*pytest, "-q", *relative]
+    else:
         script = workspace / _gate_base.checks_rel(name, layout, folder)
         if not script.is_file():
             # The sandbox script is `<name>/checks.sh`; its message predates the root layout and stays.
@@ -996,7 +1059,7 @@ def _judge_tests(
             command, project if python_tests else workspace, env=env, timeout=_gate_base.TEST_TIMEOUT
         )
         if "No module named pytest" in output:
-            return 127, "pytest is not installed"
+            return _gate_base.Status.HARNESS_FAULT, f"{_describe_missing_pytest(project)}\n{output}"
         if code == 127:
             return 127, "project test command: " + output
         if code:
