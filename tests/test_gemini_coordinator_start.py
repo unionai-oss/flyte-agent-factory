@@ -70,6 +70,10 @@ async def start(adapter):
 def setup_adapter(tmp_path, monkeypatch):
     """The adapter's authority (store, account, read and write login) and a fake `agy` that refreshes it."""
     monkeypatch.setattr(_session_config, "STATE_ROOT", tmp_path / "state")
+    # The coordinator starts in the workspace, as in a pod, where it always exists (`project`'s, when used).
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(exist_ok=True)
+    monkeypatch.setattr(_session_config, "WORKSPACE", workspace)
     cli = tmp_path / "agy"
     cli.write_text(AGY_OK)
     cli.chmod(0o755)

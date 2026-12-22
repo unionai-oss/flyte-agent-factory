@@ -195,11 +195,10 @@ def _gemini_login_secret() -> list[flyte.Secret]:
 
 
 def _gemini_state_secrets() -> list[flyte.Secret]:
-    """Return the state store's deploy key, for `gemini_bootstrap_login` to record the login as stored."""
+    """Return the state store's deploy key: for the login record, and a Gemini delegate's lease (#203)."""
     profile = _session_config._PROFILE
-    if not profile or not profile.gemini_account or not profile.secrets.deploy_key:
-        return []
-    return [flyte.Secret(key=profile.secrets.deploy_key, as_env_var=_git.GIT_DEPLOY_KEY_ENV_VAR)]
+    key = profile.secrets.deploy_key if profile and profile.gemini_account else ""
+    return [flyte.Secret(key=key, as_env_var=_git.GIT_DEPLOY_KEY_ENV_VAR)] if key else []
 
 
 def _with_gemini(image: flyte.Image) -> flyte.Image:
@@ -358,10 +357,10 @@ setup_env = flyte.TaskEnvironment(
     env_vars={"PYTHONUNBUFFERED": "1", **_project_env, **_profile.pod_env()},
 )
 
-# Sub-agents run here, not in `env`. Secrets are declared per environment, so a sub-agent sharing `env` would
-# inherit every secret the parent mounts -- the deploy key, any API tokens -- and a sub-agent is the least
-# supervised thing in the system. It gets the Claude token and nothing else, and no volume: its workspace
-# arrives as a typed input and leaves as a typed output.
+# Sub-agents run here, not in `env`: the least supervised thing in the system would inherit every secret the
+# parent mounts. It gets the Claude token and, where the pod deploys Gemini (env switch; the profile names the
+# key), the state store's deploy key for a Gemini lease, which `_secret_env.session_env` withholds from
+# the sessions it starts. No volume: its workspace arrives as a typed input and leaves as a typed output.
 subagent_env = flyte.TaskEnvironment(
     name=_SUBAGENT_ENV_NAME,
     image=_with_gemini(agent_image()),
@@ -370,6 +369,7 @@ subagent_env = flyte.TaskEnvironment(
         *_credentials_secret(),
         *_gemini_login_secret(),
         *_session_secrets,
+        *(_gemini_state_secrets() if _session_config._gemini_deployed() else []),
     ],  # see `env` above: typed as `list[str | Secret]`
     env_vars={
         "PYTHONUNBUFFERED": "1",

@@ -1119,7 +1119,8 @@ class GeminiAdapter:
         def factory(home: Path, report: Callable[[int | None, str], None]) -> GeminiProcess:
             nonlocal process
             process = GeminiProcess(
-                cwd=Path.cwd(),
+                # Where a Claude coordinator starts (`_author._start_session`), not this process's cwd (#203).
+                cwd=_session_config.WORKSPACE,
                 env=_gemini_credentials.process_env(env, home, grants=grant_env),
                 model=model,
                 effort=effort,
